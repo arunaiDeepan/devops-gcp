@@ -1,6 +1,8 @@
 resource "google_compute_network" "vpc" {
   name                    = "${local.name_prefix}-vpc"
   auto_create_subnetworks = false
+
+  depends_on = [time_sleep.wait_for_apis]
 }
 
 resource "google_compute_subnetwork" "subnet" {
@@ -12,22 +14,46 @@ resource "google_compute_subnetwork" "subnet" {
 }
 
 resource "google_vpc_access_connector" "connector" {
-  name          = "${local.name_prefix}-connector"
+  name          = "${local.name_prefix}-conn"
   region        = var.region
   network       = google_compute_network.vpc.name
   ip_cidr_range = "10.8.0.0/28"
+
+  depends_on = [time_sleep.wait_for_apis]
 }
+
+resource "google_compute_router" "nat_router" {
+  name    = "${local.name_prefix}-router"
+  network = google_compute_network.vpc.id
+  region  = var.region
+}
+
+resource "google_compute_address" "cloud_nat_ip" {
+  name   = "${local.name_prefix}-nat-ip"
+  region = var.region
+}
+
+resource "google_compute_router_nat" "cloud_nat" {
+  name                               = "${local.name_prefix}-nat"
+  router                             = google_compute_router.nat_router.name
+  region                             = var.region
+  nat_ip_allocate_option             = "MANUAL_ONLY"
+  nat_ips                            = [google_compute_address.cloud_nat_ip.self_link]
+  source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
+
+  subnetwork {
+    name                    = google_compute_subnetwork.subnet.self_link
+    source_ip_ranges_to_nat = ["ALL_IP_RANGES"]
+  }
+}
+
+# -----------------------------------------------------------------------------
+# HTTP Load Balancer (no custom domain / SSL required)
+# Cloud Armor (security policies) is not available on free-tier projects.
+# -----------------------------------------------------------------------------
 
 resource "google_compute_global_address" "lb_ip" {
   name = "${local.name_prefix}-lb-ip"
-}
-
-resource "google_compute_managed_ssl_certificate" "cert" {
-  name = "${local.name_prefix}-ssl-cert"
-
-  managed {
-    domains = [var.domain_name]
-  }
 }
 
 resource "google_compute_region_network_endpoint_group" "serverless_neg" {
@@ -40,61 +66,10 @@ resource "google_compute_region_network_endpoint_group" "serverless_neg" {
   }
 }
 
-resource "google_compute_security_policy" "armor" {
-  name = "${local.name_prefix}-armor"
-
-  rule {
-    action   = "throttle"
-    priority = 1000
-
-    match {
-      versioned_expr = "SRC_IPS_V1"
-      config {
-        src_ip_ranges = ["*"]
-      }
-    }
-
-    rate_limit_options {
-      conform_action = "allow"
-      exceed_action  = "deny(429)"
-      enforce_on_key = "IP"
-
-      rate_limit_threshold {
-        count        = 100
-        interval_sec = 60
-      }
-
-      ban_duration_sec = 300
-
-      ban_threshold {
-        count        = 100
-        interval_sec = 60
-      }
-    }
-
-    description = "Rate limit 100 req/min per IP"
-  }
-
-  rule {
-    action   = "allow"
-    priority = 2147483647
-
-    match {
-      versioned_expr = "SRC_IPS_V1"
-      config {
-        src_ip_ranges = ["*"]
-      }
-    }
-
-    description = "Default allow"
-  }
-}
-
 resource "google_compute_backend_service" "backend" {
   name                  = "${local.name_prefix}-backend"
-  protocol              = "HTTPS"
+  protocol              = "HTTP"
   load_balancing_scheme = "EXTERNAL_MANAGED"
-  security_policy       = google_compute_security_policy.armor.id
 
   backend {
     group = google_compute_region_network_endpoint_group.serverless_neg.id
@@ -106,17 +81,16 @@ resource "google_compute_url_map" "url_map" {
   default_service = google_compute_backend_service.backend.id
 }
 
-resource "google_compute_target_https_proxy" "https_proxy" {
-  name             = "${local.name_prefix}-https-proxy"
-  url_map          = google_compute_url_map.url_map.id
-  ssl_certificates = [google_compute_managed_ssl_certificate.cert.id]
+resource "google_compute_target_http_proxy" "http_proxy" {
+  name    = "${local.name_prefix}-http-proxy"
+  url_map = google_compute_url_map.url_map.id
 }
 
-resource "google_compute_global_forwarding_rule" "https_rule" {
-  name                  = "${local.name_prefix}-https-rule"
+resource "google_compute_global_forwarding_rule" "http_rule" {
+  name                  = "${local.name_prefix}-http-rule"
   ip_protocol           = "TCP"
-  port_range            = "443"
+  port_range            = "80"
   load_balancing_scheme = "EXTERNAL_MANAGED"
-  target                = google_compute_target_https_proxy.https_proxy.id
+  target                = google_compute_target_http_proxy.http_proxy.id
   ip_address            = google_compute_global_address.lb_ip.id
 }

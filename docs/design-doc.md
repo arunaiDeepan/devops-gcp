@@ -37,7 +37,7 @@ flowchart TD
 ## 3. Configuration Management
 
 - Non-sensitive configuration stays in repo under `application-{env}.yml` and is selected by `SPRING_PROFILES_ACTIVE`.
-- Sensitive configuration is managed in GCP Secret Manager with names such as `mongo-uri-{env}` and `api-key-{env}`.
+- MongoDB runs on a dedicated GCE VM inside the VPC. Terraform auto-generates the connection URI per environment and stores it in GCP Secret Manager (e.g., `mongo-uri-qa`, `mongo-uri-staging`, `mongo-uri-prod`).
 - Cloud Run injects secret values at runtime as environment variables; secrets are never baked into the image.
 - Jenkins runtime secrets are stored in Jenkins Credentials Manager and referenced only by credential IDs in `Jenkinsfile`.
 

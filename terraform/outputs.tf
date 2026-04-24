@@ -19,6 +19,21 @@ output "jenkins_sa_email" {
 }
 
 output "jenkins_vm_external_ip" {
-  description = "External IP for Jenkins VM"
+  description = "External IP for Jenkins VM (QA only)"
   value       = var.environment == "qa" ? google_compute_instance.jenkins_vm[0].network_interface[0].access_config[0].nat_ip : null
+}
+
+output "cloud_nat_static_ip" {
+  description = "Static egress IP used by Cloud Run via Cloud NAT"
+  value       = google_compute_address.cloud_nat_ip.address
+}
+
+output "mongodb_internal_ip" {
+  description = "MongoDB VM internal IP (reachable from VPC only)"
+  value       = google_compute_instance.mongo_vm.network_interface[0].network_ip
+}
+
+output "mongodb_connection_hint" {
+  description = "MongoDB connection string pattern (credentials in Secret Manager)"
+  value       = "mongodb://${local.mongo_user}:<password>@${google_compute_instance.mongo_vm.network_interface[0].network_ip}:27017/<dbname>"
 }

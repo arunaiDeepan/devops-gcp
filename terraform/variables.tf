@@ -27,21 +27,22 @@ variable "max_instances" {
 }
 
 variable "domain_name" {
-  description = "Custom domain for HTTPS load balancer"
+  description = "Custom domain for HTTPS load balancer (optional, leave empty to use LB IP)"
   type        = string
+  default     = ""
 }
 
-variable "mongo_uri" {
-  description = "MongoDB connection string"
+variable "mongo_password" {
+  description = "MongoDB admin and app user password. Leave empty to auto-generate."
   type        = string
+  default     = ""
   sensitive   = true
 }
 
-variable "mongo_uris" {
-  description = "MongoDB URIs keyed by environment (qa, staging, prod)"
-  type        = map(string)
-  default     = {}
-  sensitive   = true
+variable "mongo_vm_machine_type" {
+  description = "Machine type for MongoDB VM"
+  type        = string
+  default     = "e2-small"
 }
 
 variable "alert_email" {
@@ -50,7 +51,7 @@ variable "alert_email" {
 }
 
 variable "zone" {
-  description = "GCP zone for Jenkins VM"
+  description = "GCP zone for VMs (Jenkins, MongoDB)"
   type        = string
   default     = "us-central1-a"
 }

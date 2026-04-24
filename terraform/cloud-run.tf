@@ -25,7 +25,8 @@ resource "google_cloud_run_v2_service" "sync_service" {
     }
 
     containers {
-      image = "${var.region}-docker.pkg.dev/${var.project_id}/sync-service-repo/sync-service:${var.environment}-latest"
+      # Placeholder image for initial creation. Jenkins will overwrite this later.
+      image = "us-docker.pkg.dev/cloudrun/container/hello"
 
       env {
         name  = "SPRING_PROFILES_ACTIVE"
@@ -49,6 +50,16 @@ resource "google_cloud_run_v2_service" "sync_service" {
         }
       }
     }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      client,
+      client_version,
+      template[0].labels,
+      template[0].annotations
+    ]
   }
 }
 

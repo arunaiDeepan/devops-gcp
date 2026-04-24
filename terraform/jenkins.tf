@@ -45,21 +45,17 @@ resource "google_compute_instance" "jenkins_vm" {
     access_config {}
   }
 
-  metadata_startup_script = <<-EOT
+  metadata_startup_script = replace(<<-EOT
     #!/bin/bash
     set -euo pipefail
     export DEBIAN_FRONTEND=noninteractive
 
     apt-get update -y
-    apt-get install -y openjdk-17-jdk docker.io maven git curl gnupg ca-certificates
+    apt-get install -y fontconfig openjdk-21-jre docker.io maven git curl gnupg ca-certificates wget
 
-    if [ ! -f /usr/share/keyrings/jenkins-keyring.asc ]; then
-      curl -fsSL https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key | tee /usr/share/keyrings/jenkins-keyring.asc >/dev/null
-    fi
-
-    if [ ! -f /etc/apt/sources.list.d/jenkins.list ]; then
-      echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" > /etc/apt/sources.list.d/jenkins.list
-    fi
+    mkdir -p /etc/apt/keyrings
+    wget -O /etc/apt/keyrings/jenkins-keyring.asc https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+    echo "deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" | tee /etc/apt/sources.list.d/jenkins.list > /dev/null
 
     apt-get update -y
     apt-get install -y jenkins
@@ -71,6 +67,7 @@ resource "google_compute_instance" "jenkins_vm" {
     systemctl enable jenkins
     systemctl restart jenkins
   EOT
+  , "\r", "")
 
   service_account {
     email  = google_service_account.jenkins_sa.email
