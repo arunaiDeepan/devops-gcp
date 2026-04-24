@@ -1,0 +1,42 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: devopslab-mongo
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: syncdb
+    healthcheck:
+      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  sync-service:
+    build:
+      context: ./sync-service
+      dockerfile: Dockerfile.compose
+    container_name: devopslab-sync-service
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: qa
+      MONGO_URI: mongodb://mongo:27017/syncdb
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: [ "CMD", "wget", "-qO-", "http://localhost:8080/health" ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  api-test:
+    image: curlimages/curl:8.7.1
+    container_name: devopslab-api-test
+    depends_on:
+      sync-service:
+        condition: service_healthy
+    volumes:
+      - ./sync-service/scripts:/scripts:ro
+    entrypoint: [ "/bin/sh", "/scripts/api-test.sh" ]

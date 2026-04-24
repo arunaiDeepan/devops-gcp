@@ -1,0 +1,195 @@
+pipeline {
+    agent any
+
+    environment {
+        PROJECT_ID       = 'YOUR_GCP_PROJECT_ID'
+        REGION           = 'us-central1'
+        REPO             = "${REGION}-docker.pkg.dev/${PROJECT_ID}/sync-service-repo"
+        IMAGE_NAME       = 'sync-service'
+        IMAGE_TAG        = "${env.GIT_COMMIT?.take(7) ?: 'latest'}"
+        FULL_IMAGE       = "${REPO}/${IMAGE_NAME}:${IMAGE_TAG}"
+        GCP_SA_KEY       = credentials('gcp-sa-key')
+        SLACK_CHANNEL    = '#deployments'
+        SONAR_PROJECT    = 'sync-service'
+        DEPLOY_FAILED    = 'false'
+    }
+
+    parameters {
+        choice(name: 'DEPLOY_ENV', choices: ['qa', 'staging', 'prod'], description: 'Target environment')
+        booleanParam(name: 'SKIP_TESTS', defaultValue: false, description: 'Skip unit tests')
+        booleanParam(name: 'FORCE_DEPLOY', defaultValue: false, description: 'Force deploy even if smoke test fails')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                script {
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} | ${env.GIT_BRANCH} | ${env.IMAGE_TAG}"
+                }
+            }
+        }
+
+        stage('Build') {
+            when {
+                expression { env.CHANGE_ID == null || env.BRANCH_NAME != 'PR-*' }
+            }
+            steps {
+                sh 'cd sync-service && mvn clean package -DskipTests'
+                archiveArtifacts artifacts: 'sync-service/target/sync-service.jar', fingerprint: true
+            }
+        }
+
+        stage('Unit Tests') {
+            when {
+                expression { !params.SKIP_TESTS }
+            }
+            steps {
+                catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
+                    sh 'cd sync-service && mvn test'
+                    junit testResults: 'sync-service/target/surefire-reports/*.xml', allowEmptyResults: true
+                }
+            }
+            post {
+                unsuccessful {
+                    slackSend(channel: env.SLACK_CHANNEL, color: 'warning', message: "⚠️ Unit tests failed for ${env.JOB_NAME} #${env.BUILD_NUMBER}")
+                }
+            }
+        }
+
+        stage('Code Quality (SonarQube)') {
+            when {
+                expression {
+                    env.CHANGE_ID == null && (
+                        env.BRANCH_NAME == 'develop' ||
+                        env.BRANCH_NAME == 'main' ||
+                        env.BRANCH_NAME?.startsWith('release/')
+                    )
+                }
+            }
+            steps {
+                withSonarQubeEnv('sonarqube') {
+                    sh 'cd sync-service && mvn sonar:sonar -Dsonar.projectKey=${SONAR_PROJECT}'
+                }
+                timeout(time: 10, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                sh '''
+                    gcloud auth activate-service-account --key-file=${GCP_SA_KEY}
+                    gcloud config set project ${PROJECT_ID}
+                    gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
+                    docker build -t ${FULL_IMAGE} -f sync-service/Dockerfile sync-service/
+                    docker tag ${FULL_IMAGE} ${REPO}/${IMAGE_NAME}:${DEPLOY_ENV}-latest
+                '''
+            }
+        }
+
+        stage('Push to Artifact Registry') {
+            steps {
+                sh '''
+                    docker push ${FULL_IMAGE}
+                    docker push ${REPO}/${IMAGE_NAME}:${DEPLOY_ENV}-latest
+                    docker rmi ${FULL_IMAGE} || true
+                '''
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                script {
+                    if (params.DEPLOY_ENV == 'prod') {
+                        input message: 'Deploy to production?', ok: 'Approve', submitterParameter: 'APPROVER'
+                    }
+                }
+                sh '''
+                    chmod +x jenkins/scripts/blue-green-deploy.sh
+                    ./jenkins/scripts/blue-green-deploy.sh \
+                      ${DEPLOY_ENV} \
+                      ${FULL_IMAGE} \
+                      ${PROJECT_ID} \
+                      ${REGION}
+                    echo ${ACTIVE_COLOR:-green} > .active-color
+                '''
+            }
+        }
+
+        stage('Smoke Test') {
+            steps {
+                script {
+                    def passed = false
+                    for (int i = 1; i <= 3; i++) {
+                        def rc = sh(script: '''
+                            chmod +x jenkins/scripts/smoke-test.sh
+                            ./jenkins/scripts/smoke-test.sh ${DEPLOY_ENV} ${PROJECT_ID}
+                        ''', returnStatus: true)
+                        if (rc == 0) {
+                            passed = true
+                            break
+                        }
+                        if (i < 3) {
+                            sleep(time: 15, unit: 'SECONDS')
+                        }
+                    }
+
+                    if (!passed) {
+                        env.DEPLOY_FAILED = 'true'
+                        echo '❌ Smoke test failed after retries'
+                    }
+                }
+            }
+        }
+
+        stage('Rollback (conditional)') {
+            when {
+                expression { env.DEPLOY_FAILED == 'true' && params.FORCE_DEPLOY != true }
+            }
+            steps {
+                sh '''
+                    chmod +x jenkins/scripts/rollback.sh
+                    ./jenkins/scripts/rollback.sh \
+                      ${DEPLOY_ENV} \
+                      $(cat .active-color) \
+                      ${PROJECT_ID} \
+                      ${REGION}
+                '''
+                script {
+                    currentBuild.result = 'FAILURE'
+                    error('❌ Rollback executed because smoke test failed')
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+            junit allowEmptyResults: true, testResults: 'sync-service/target/surefire-reports/*.xml'
+        }
+        success {
+            slackSend(
+                channel: env.SLACK_CHANNEL,
+                color: 'good',
+                message: "✅ ${env.JOB_NAME} #${env.BUILD_NUMBER} deployed to ${params.DEPLOY_ENV} | ${env.IMAGE_TAG} | ${env.BUILD_URL}"
+            )
+        }
+        failure {
+            slackSend(
+                channel: env.SLACK_CHANNEL,
+                color: 'danger',
+                message: "❌ ${env.JOB_NAME} #${env.BUILD_NUMBER} FAILED on ${params.DEPLOY_ENV} | ${env.BUILD_URL}"
+            )
+        }
+        unstable {
+            slackSend(
+                channel: env.SLACK_CHANNEL,
+                color: 'warning',
+                message: "⚠️ ${env.JOB_NAME} #${env.BUILD_NUMBER} UNSTABLE (test failures) | ${env.BUILD_URL}"
+            )
+        }
+    }
+}

@@ -1,0 +1,66 @@
+jenkins:
+  systemMessage: "devopslab Jenkins managed by JCasC"
+  numExecutors: 2
+  location:
+    url: "http://${JENKINS_VM_IP}:8080"
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - file:
+              scope: GLOBAL
+              id: "gcp-sa-key"
+              description: "GCP service account key"
+              fileName: "sa-key.json"
+              secretBytes: "${readFileBase64:/var/lib/jenkins/credentials/sa-key.json}"
+          - string:
+              scope: GLOBAL
+              id: "mongo-uri-qa"
+              description: "Mongo URI QA"
+              secret: "CHANGE_ME"
+          - string:
+              scope: GLOBAL
+              id: "mongo-uri-staging"
+              description: "Mongo URI Staging"
+              secret: "CHANGE_ME"
+          - string:
+              scope: GLOBAL
+              id: "mongo-uri-prod"
+              description: "Mongo URI Prod"
+              secret: "CHANGE_ME"
+          - string:
+              scope: GLOBAL
+              id: "slack-token"
+              description: "Slack token"
+              secret: "CHANGE_ME"
+          - string:
+              scope: GLOBAL
+              id: "sonar-token"
+              description: "SonarQube token"
+              secret: "CHANGE_ME"
+
+unclassified:
+  slackNotifier:
+    teamDomain: "devopslab"
+    tokenCredentialId: "slack-token"
+  sonarGlobalConfiguration:
+    buildWrapperEnabled: true
+    installations:
+      - name: "sonarqube"
+        serverUrl: "${SONAR_URL}"
+        credentialsId: "sonar-token"
+
+tool:
+  git:
+    installations:
+      - name: "Default"
+
+jobs:
+  - script: >
+      import jenkins.model.Jenkins
+      def j = Jenkins.get()
+      def desc = j.getDescriptorByType(hudson.plugins.git.GitSCM.DescriptorImpl.class)
+      desc.setGlobalConfigName("devopslab CI")
+      desc.setGlobalConfigEmail("devops@devopslab.local")
+      desc.save()
