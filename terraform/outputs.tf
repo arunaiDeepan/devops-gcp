@@ -17,3 +17,8 @@ output "jenkins_sa_email" {
   description = "Jenkins service account email"
   value       = google_service_account.jenkins_sa.email
 }
+
+output "jenkins_vm_external_ip" {
+  description = "External IP for Jenkins VM"
+  value       = var.environment == "qa" ? google_compute_instance.jenkins_vm[0].network_interface[0].access_config[0].nat_ip : null
+}

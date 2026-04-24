@@ -33,17 +33,22 @@ devopslab-devops/
 ## Quick Start
 
 ```bash
-# 1. Set up Jenkins VM
-cd jenkins/setup && ./install-jenkins.sh
-
-# 2. Deploy infrastructure
+# 1. Deploy infrastructure (+ Jenkins VM in QA)
 cd terraform
 terraform init
-terraform plan -var-file=environments/qa.tfvars -var="mongo_uri=YOUR_MONGO_URI"
-terraform apply -var-file=environments/qa.tfvars -var="mongo_uri=YOUR_MONGO_URI"
+terraform plan -var-file=environments/qa.tfvars \
+  -var="project_id=YOUR_PROJECT_ID" \
+  -var='mongo_uris={qa="YOUR_QA_URI",staging="YOUR_STAGING_URI",prod="YOUR_PROD_URI"}'
+terraform apply -var-file=environments/qa.tfvars \
+  -var="project_id=YOUR_PROJECT_ID" \
+  -var='mongo_uris={qa="YOUR_QA_URI",staging="YOUR_STAGING_URI",prod="YOUR_PROD_URI"}'
 
-# 3. Build the app locally
-cd sync-service && mvn clean package
+# 2. Build the app locally
+cd ../sync-service && mvn clean package
+
+# 3. Test app + Mongo + APIs with Docker Compose
+cd ..
+docker compose up --build --abort-on-container-exit api-test
 
 # 4. Generate architecture diagram
 pip install diagrams && python diagrams/architecture.py

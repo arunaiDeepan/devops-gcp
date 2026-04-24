@@ -36,7 +36,7 @@ resource "google_cloud_run_v2_service" "sync_service" {
         name = "MONGO_URI"
         value_source {
           secret_key_ref {
-            secret  = google_secret_manager_secret.mongo_secret.secret_id
+            secret  = google_secret_manager_secret.mongo_secret[var.environment].secret_id
             version = "latest"
           }
         }

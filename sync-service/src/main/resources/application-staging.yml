@@ -2,7 +2,13 @@ spring:
   config:
     activate:
       on-profile: staging
+  data:
+    mongodb:
+      uri: ${MONGO_URI:mongodb://localhost:27017/syncdb}
 
 app:
   environment: staging
-  mongo-uri: ${MONGO_URI:mongodb://localhost:27017/syncdb}
+  mongo-uri: ${spring.data.mongodb.uri}
+  features:
+    sync-enabled: true
+    dry-run: false
